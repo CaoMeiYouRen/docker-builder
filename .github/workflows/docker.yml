@@ -17,7 +17,9 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # 每个镜像先构建 amd64 跑 pwrite 门禁，再推多架构（amd64 命中缓存 + arm64 走 QEMU），
+    # 墙钟约为两条链路之和；4 个镜像需要比单次多架构构建更长的预算。
+    timeout-minutes: 60
     permissions:
       contents: write
     steps:

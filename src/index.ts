@@ -18,10 +18,15 @@ const __dirname = path.dirname(__filename)
 
 const DOCKER_USERNAME = process.env.DOCKER_USERNAME || ''
 const DRY_RUN = process.env.DRY_RUN === 'true'
-const NODE_IMAGE = process.env.NODE_IMAGE || 'docker.io/library/node'
 const NODE_INDEX_URL = process.env.NODE_INDEX_URL || 'https://nodejs.org/dist/index.json'
+/** amd64 的官方 musl 二进制 */
+const NODE_DIST_URL = process.env.NODE_DIST_URL || 'https://nodejs.org/dist'
+/** arm64 的 musl 二进制（正式版不发布，由 Node.js unofficial-builds 提供） */
+const NODE_UNOFFICIAL_DIST_URL = process.env.NODE_UNOFFICIAL_DIST_URL || 'https://unofficial-builds.nodejs.org/download/release'
 const BUN_RELEASE_URL = process.env.BUN_RELEASE_URL || 'https://api.github.com/repos/oven-sh/bun/releases/latest'
 const BUN_NPM_URL = process.env.BUN_NPM_URL || 'https://registry.npmjs.org/bun/latest'
+/** 构建目标平台，同时决定需要预检哪些 node musl 二进制 */
+const DOCKER_PLATFORM = process.env.DOCKER_PLATFORM || 'linux/amd64,linux/arm64'
 /** bun 镜像名：tag 用 bun 自己的版本，而不是 Node.js 版本 */
 const BUN_IMAGE_NAME = 'alpine-bun'
 /**
@@ -36,28 +41,29 @@ const ALPINE_VERSION = process.env.ALPINE_VERSION || '3.23'
 
 let hasUpdate = false
 
-async function buildAndPushDockerImages(resolveVersions: (project: string) => string[], buildArgs: string[]) {
+async function buildAndPushDockerImages(resolveVersions: (project: string) => string[]) {
     const rootDir = path.join(__dirname, '../docker')
     const projects = await fs.readdir(rootDir)
     const dockerTags: string[] = []
-    const platform = process.env.DOCKER_PLATFORM || 'linux/amd64,linux/arm64'
+    const commonBuildArgs = ['--build-arg', `ALPINE_VERSION=${ALPINE_VERSION}`]
+    const nodeBuildArgs = [
+        ...commonBuildArgs,
+        '--build-arg', `NODE_VERSION=${NODE_VERSION}`,
+        '--build-arg', `NODE_DIST_URL=${NODE_DIST_URL}`,
+        '--build-arg', `NODE_UNOFFICIAL_DIST_URL=${NODE_UNOFFICIAL_DIST_URL}`,
+    ]
     for await (const project of projects) {
         const fullDir = path.join(rootDir, project)
         const imageName = project
         const versions = resolveVersions(project)
-        const projectBuildArgs = imageName === BUN_IMAGE_NAME ? [...buildArgs, '--build-arg', `BUN_VERSION=${BUN_VERSION}`] : buildArgs
+        const projectBuildArgs = imageName === BUN_IMAGE_NAME ? [...commonBuildArgs, '--build-arg', `BUN_VERSION=${BUN_VERSION}`] : nodeBuildArgs
         cd(fullDir)
-        const flags = [
-            'buildx',
-            'build',
-            '--push',
-            '--platform',
-            platform,
-            ...projectBuildArgs,
-            ...versions.map((version) => ['-t', `${DOCKER_USERNAME}/${imageName}:${version}`]),
-            '.',
-        ].flat()
-        await $`docker ${flags}`
+        const tags = versions.map((version) => ['-t', `${DOCKER_USERNAME}/${imageName}:${version}`]).flat()
+        // 先在本机构建 amd64，跑完 pwrite 门禁再推多架构：--push 之后无法回滚
+        const gateTag = `docker-builder-gate/${imageName}:${NODE_VERSION}`
+        await $`docker buildx build --load --platform linux/amd64 ${projectBuildArgs} -t ${gateTag} .`
+        await runMuslPwriteGate([gateTag])
+        await $`docker buildx build --push --platform ${DOCKER_PLATFORM} ${projectBuildArgs} ${tags} .`
         versions.forEach((version) => {
             dockerTags.push(`${DOCKER_USERNAME}/${imageName}:${version}`)
         })
@@ -80,24 +86,28 @@ interface NpmPackageInfo {
     version?: string
 }
 
-async function fetchJson<T>(url: string, label: string) {
+async function fetchText(url: string, label: string) {
     let lastError: unknown
     for (let attempt = 1; attempt <= 3; attempt++) {
         try {
             const response = await fetch(url, {
-                headers: { accept: 'application/json', 'user-agent': 'docker-builder' },
+                headers: { accept: 'application/json, text/plain', 'user-agent': 'docker-builder' },
                 signal: AbortSignal.timeout(30_000),
             })
             if (!response.ok) {
                 throw new Error(`${label}失败: ${response.status}`)
             }
-            return await response.json() as T
+            return await response.text()
         } catch (error) {
             lastError = error
             console.warn(`${label}失败（第 ${attempt} 次）:`, error)
         }
     }
     throw lastError instanceof Error ? lastError : new Error(`${label}失败`)
+}
+
+async function fetchJson<T>(url: string, label: string) {
+    return JSON.parse(await fetchText(url, label)) as T
 }
 
 async function getLatestLtsNodeRelease() {
@@ -134,6 +144,29 @@ async function getLatestBunVersion() {
     return pkg.version
 }
 
+/**
+ * node 二进制按架构来自两个发布源：amd64 用 nodejs.org 的官方 musl 构建，
+ * arm64 用 Node.js unofficial-builds（正式版不提供 arm64 musl，通常滞后正式版 1-2 天）。
+ * 先确认目标平台的 tarball 都已发布，避免 docker build 只报一句 404。
+ */
+async function assertNodeDistributions(nodeVersion: string) {
+    const targets = [
+        { platform: 'linux/amd64', dist: NODE_DIST_URL, archive: `node-v${nodeVersion}-linux-x64-musl.tar.xz` },
+        { platform: 'linux/arm64', dist: NODE_UNOFFICIAL_DIST_URL, archive: `node-v${nodeVersion}-linux-arm64-musl.tar.xz` },
+    ].filter((target) => DOCKER_PLATFORM.split(',').map((item) => item.trim()).includes(target.platform))
+    for (const { platform, dist, archive } of targets) {
+        const checksums = await fetchText(`${dist}/v${nodeVersion}/SHASUMS256.txt`, `获取 ${platform} musl 校验和`)
+        const found = checksums.split('\n').some((line) => line.trimEnd().endsWith(` ${archive}`))
+        if (!found) {
+            console.error([
+                `node ${nodeVersion} 缺少 ${platform} 的 musl 二进制：${dist}/v${nodeVersion}/${archive}`,
+                '该发布源尚未跟进时，等 1-2 天后重跑即可（arm64 的 unofficial-builds 通常滞后正式版）。',
+            ].join('\n'))
+            exit(1)
+        }
+    }
+}
+
 async function writeGithubEnv(values: Record<string, string | number | boolean>) {
     const githubEnv = process.env.GITHUB_ENV
     if (!githubEnv) {
@@ -167,8 +200,12 @@ if (!bunLatestVersion) {
 
 const BUN_LATEST_VERSION = `${bunLatestVersion.major}.${bunLatestVersion.minor}`
 
-const baseImage = `${NODE_IMAGE}:${NODE_VERSION}-alpine${ALPINE_VERSION}`
-// bun 镜像直接用 alpine 基底，同样受 musl pwrite() 行为影响（用户可能继续 apk add 其它程序）
+/**
+ * 所有镜像都直接以 alpine:${ALPINE_VERSION} 为基底：
+ * 上游 nodejs/docker-node 只发布最近两个 Alpine 版本，2026-12-04 起移除了 3.23
+ * （`node:*-alpine3.23` 不会再出现），因此 node 由各 Dockerfile 按发布方的 musl 二进制安装。
+ * 详见 gate/README.md。
+ */
 const alpineBaseImage = `alpine:${ALPINE_VERSION}`
 
 /** 镜像仓库限流 / 网络抖动：可以重试 */
@@ -206,16 +243,13 @@ async function runWithRegistryRetry(label: string, run: () => Promise<CommandRes
 
 /**
  * 基础镜像不存在时给出可执行的下一步，而不是让 docker build 抛一句 manifest unknown。
- * 最常见的触发场景：上游还没为新的 Node.js 版本发布 `-alpine3.23` 变体。
+ * 上游移除某个 Alpine 版本后，对应 tag 会永久消失，值得单独提示。
  */
 function printMissingImageHint(image: string) {
     console.error([
         `基础镜像不存在：${image}`,
-        '说明上游尚未为该 Node.js 版本发布 Alpine 3.23 变体。可选处理：',
-        '  1. 等待上游补齐 tag 后重跑（Alpine 3.23 支持到 2027-11）',
-        '  2. linux/amd64：改用 nodejs.org 的官方 musl 二进制（node-vX-linux-x64-musl.tar.xz）',
-        '  3. 其它架构：在 Alpine 3.23 上从源码编译 Node.js',
-        '  4. 退回 Alpine 3.24+：需自行承担老宿主 EPERM 风险，并按 gate/README.md 提供运行期自检',
+        '检查 ALPINE_VERSION 是否已 EOL / 被仓库移除，以及 Docker Hub 限流：',
+        `  docker buildx imagetools inspect ${image}`,
     ].join('\n'))
 }
 
@@ -254,14 +288,14 @@ async function runMuslPwriteGate(images: string[]) {
         // stdio: inherit 让门禁输出按真实顺序进入 CI 日志
         const { exitCode } = await $({ stdio: 'inherit' })`bash ${gateScript} --image ${image}`.nothrow()
         if (exitCode !== 0) {
-            console.error(`musl-pwrite 门禁未通过：${image}。镜像未构建、未推送。详见 gate/README.md`)
+            console.error(`musl-pwrite 门禁未通过：${image}。镜像已构建、未推送。详见 gate/README.md`)
             exit(1)
         }
     }
 }
 
-const baseDigest = await getBaseImageDigest(baseImage)
-const alpineRelease = await readAlpineRelease(baseImage)
+const baseDigest = await getBaseImageDigest(alpineBaseImage)
+const alpineRelease = await readAlpineRelease(alpineBaseImage)
 const alpineLatestVersion = semver.parse(alpineRelease)
 
 if (!alpineLatestVersion) {
@@ -272,18 +306,9 @@ if (!alpineLatestVersion) {
 const ALPINE_LATEST_VERSION = `${alpineLatestVersion.major}.${alpineLatestVersion.minor}`
 const ALPINE_FULL_VERSION = alpineLatestVersion.version
 
-// bun 镜像直接 FROM alpine:${ALPINE_VERSION}，与 Node 镜像的 alpine 补丁号可能不同步，
-// 精确 tag 必须反映 bun 基底的真实版本
-const bunAlpineRelease = await readAlpineRelease(alpineBaseImage)
-const bunAlpineLatestVersion = semver.parse(bunAlpineRelease)
-
-if (!bunAlpineLatestVersion) {
-    console.error(`解析 Alpine 版本失败: ${bunAlpineRelease}`)
-    exit(1)
-}
-
-const BUN_ALPINE_LATEST_VERSION = `${bunAlpineLatestVersion.major}.${bunAlpineLatestVersion.minor}`
-const BUN_ALPINE_FULL_VERSION = bunAlpineLatestVersion.version
+// node / bun 镜像共用同一个 alpine 基底，补丁号必然一致
+const BUN_ALPINE_LATEST_VERSION = ALPINE_LATEST_VERSION
+const BUN_ALPINE_FULL_VERSION = ALPINE_FULL_VERSION
 
 const buildDate = dayjs().tz('Asia/Shanghai').format('YYYY-MM-DD')
 
@@ -309,7 +334,7 @@ const bunImageVersions = [
     `${BUN_VERSION}-alpine${BUN_ALPINE_LATEST_VERSION}`,
     `alpine${BUN_ALPINE_FULL_VERSION}-bun${BUN_VERSION}`,
     `alpine${BUN_ALPINE_LATEST_VERSION}-bun${BUN_LATEST_VERSION}`,
-    `alpine${bunAlpineLatestVersion.major}-bun${bunLatestVersion.major}`,
+    `alpine${alpineLatestVersion.major}-bun${bunLatestVersion.major}`,
     buildDate,
 ]
 
@@ -332,7 +357,7 @@ await writeGithubEnv({
 
 if (hasUpdate) {
     const versionsByProject = (project: string) => (project === BUN_IMAGE_NAME ? bunImageVersions : nodeImageVersions)
-    await runMuslPwriteGate([baseImage, alpineBaseImage])
+    await assertNodeDistributions(NODE_VERSION)
     if (DRY_RUN) {
         console.log(JSON.stringify({
             NODE_VERSION,
@@ -343,12 +368,7 @@ if (hasUpdate) {
         }, null, 2))
         exit(0)
     }
-    const buildArgs = [
-        '--build-arg', `NODE_VERSION=${NODE_VERSION}`,
-        '--build-arg', `ALPINE_VERSION=${ALPINE_VERSION}`,
-        '--build-arg', `NODE_IMAGE=${NODE_IMAGE}`,
-    ]
-    const dockerTags = await buildAndPushDockerImages(versionsByProject, buildArgs)
+    const dockerTags = await buildAndPushDockerImages(versionsByProject)
 
     const meta = `<!-- DOCKER_META node=${NODE_VERSION} alpine=${ALPINE_FULL_VERSION} bunalpine=${BUN_ALPINE_FULL_VERSION} base=${baseDigest} bun=${BUN_VERSION} tags=${TAG_SCHEME_VERSION} -->`
     const text = `${meta}\n\`\`\`\n${dockerTags.join('\n')}\n\`\`\``

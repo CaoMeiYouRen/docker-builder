@@ -25,7 +25,7 @@ Alpine >= 3.24 (musl >= 1.2.6)
 | 门禁 | 位置 | 作用 |
 |---|---|---|
 | 构建期断言 | 每个 `docker/*/Dockerfile` | Alpine >= 3.24 或 musl >= 1.2.6 时构建直接失败 |
-| 发布前功能探测 | `src/index.ts` → `musl-pwrite-gate.sh` | 推送前在 seccomp 夹具下真跑一次 `pwrite()`，对应 `node:<ver>-alpine3.23` 和 `alpine:3.23` |
+| 发布前功能探测 | `src/index.ts` → `musl-pwrite-gate.sh` | 先在本机构建每个镜像的 amd64 版本；有 node 的镜像在 seccomp 夹具下真跑一次 `pwrite()`，其余只校验版本，通过后才推多架构 |
 | CI 静态扫描 | `.github/workflows/test.yml` → `check-alpine-base.sh` | 扫描 Dockerfile（含 `ARG` 默认值解析），出现 `alpine:3.24+` 就失败 |
 
 ### 为什么用功能探测而不是只看版本
@@ -85,8 +85,7 @@ Docker 主版本只在很窄的范围里参与：
 功能探测（可对任意镜像）：
 
 ```bash
-./gate/musl-pwrite-gate.sh --image node:24.22.1-alpine3.23 --image alpine:3.23
-./gate/musl-pwrite-gate.sh --image caomeiyouren/alpine-nodejs:latest
+./gate/musl-pwrite-gate.sh --image alpine:3.23 --image caomeiyouren/alpine-nodejs:latest
 ./gate/musl-pwrite-gate.sh --image myimage --no-probe   # 只校验版本
 ```
 
@@ -95,25 +94,26 @@ Docker 主版本只在很窄的范围里参与：
 自测（应当一通过一失败）：
 
 ```bash
-./gate/musl-pwrite-gate.sh --image node:24.22.1-alpine3.23   # 通过
-./gate/musl-pwrite-gate.sh --image node:24.22.1-alpine       # 失败，exit 1
+./gate/musl-pwrite-gate.sh --image alpine:3.23   # 通过
+./gate/musl-pwrite-gate.sh --image alpine:3.24   # 失败，exit 1
 ```
 
-## 为什么钉 Alpine 3.23 而不是编译 Node
+## 为什么钉 Alpine 3.23
 
-- `node:24.22.1-alpine3.23` 目前仍在官方多架构发布（amd64 / arm64 / s390x 等），无需源码编译。
-- 体积无代价：`alpine:3.23` 与 `3.24` 同为 13MB，`node:24.22.1-alpine3.23` 与 `3.24` 同为 244MB，node 二进制完全相同。
-- Alpine 3.23 支持到 **2027-11**。
+- `alpine:3.23` 是 musl 1.2.5 的最后一条版本线，支持到 **2027-11**。
+- 体积无代价：`alpine:3.23` 与 `3.24` 同为 13MB，node 二进制完全相同。
 
 ## 3.23 之后怎么办
 
-当上游不再发布 `-alpine3.23` 变体（或 3.23 到达 EOL）时，`src/index.ts` 会明确报错，可选路径：
+上游 `nodejs/docker-node` 只发布最近两个 Alpine 版本：**2026-12-04** 的 [docker-library/official-images#22925](https://github.com/docker-library/official-images/pull/22925) 加入 Alpine 3.25、移除 3.23。此后 `node:*-alpine3.23` 不会再出现（不是暂时缺 tag，等待无效），因此 node 由本仓库自行安装：
 
-1. **等上游补齐 tag**：先临时固定一个仍带 `-alpine3.23` 的 Node 版本。
-2. **下载 musl 二进制**：`https://nodejs.org/dist/vX/node-vX-linux-x64-musl.tar.xz`（官方仅 x64）。
-3. **源码编译**：在 Alpine 3.23 上编译 Node.js，覆盖 arm64 等无官方 musl 二进制的架构。
-4. **退回 glibc 基底**（Debian/Ubuntu）：最稳，但体积显著增加。
-5. **退回 Alpine 3.24+ 并接受风险**：必须同时提供运行期自检（例如在 entrypoint / healthcheck 里跑一次带 offset 的写入并告警），并在文档中说明老宿主要加 `--security-opt seccomp=unconfined`。
+| 架构 | 来源 | 校验 |
+|---|---|---|
+| amd64 | nodejs.org `node-vX-linux-x64-musl.tar.xz` | 发布方 `SHASUMS256.txt` |
+| arm64 | unofficial-builds.nodejs.org `node-vX-linux-arm64-musl.tar.xz` | 发布方 `SHASUMS256.txt`（该源不提供签名） |
+
+- arm64 没有官方 musl 二进制：官方镜像是在 Alpine 里从源码编译 node 的。unofficial-builds 是 Node.js 官方的非官方构建项目，通常滞后正式版 1-2 天，所以 `src/index.ts` 会先确认两个 tarball 都已发布，缺失时直接给出提示。
+- 其余可选路径（未采用）：源码编译 arm64（托管 runner 上耗时不可接受）、退回 glibc 基底（体积显著增加）、退回 Alpine 3.24+（需要运行期自检并承担老宿主 EPERM 风险）。
 
 ## 文件
 

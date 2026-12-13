@@ -13,7 +13,7 @@
 #          新内核的 CI runner 上都能复现。
 #
 # 用法：
-#   ./gate/musl-pwrite-gate.sh --image node:24-alpine3.23 --image alpine:3.23
+#   ./gate/musl-pwrite-gate.sh --image alpine:3.23 --image caomeiyouren/alpine-nodejs:latest
 #   ./gate/musl-pwrite-gate.sh --image caomeiyouren/alpine-nodejs:latest
 #   ./gate/musl-pwrite-gate.sh --image myimage --no-probe      # 只校验版本
 #
