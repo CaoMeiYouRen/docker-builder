@@ -53,7 +53,7 @@ caomeiyouren/alpine-nodejs-mongodb-tools:2026-12-07
 - 基础系统：**Alpine 3.23（musl 1.2.5）**，不使用 `alpine:latest`。
 - 原因：Alpine ≥ 3.24（musl ≥ 1.2.6）把 `pwrite()` 改走 `pwritev2`，在 seccomp 过滤器未放行 `pwritev2` 的宿主上会被拦成 `EPERM` 且不会回退（典型是 libseccomp < 2.3.2 的 CentOS/RHEL 7，与 Docker 主版本基本无关），表现为 PHP session 丢失、SQLite `disk I/O error`、Node 写文件 `EPERM`。
 - node 安装方式：上游 `nodejs/docker-node` 只发布最近两个 Alpine 版本，2026-12-04 起移除了 3.23（`node:*-alpine3.23` 不会再出现）。镜像直接以 `alpine:3.23` 为基底，按发布方的 musl 二进制安装 node：amd64 用 nodejs.org，arm64 用 [Node.js unofficial-builds](https://github.com/nodejs/unofficial-builds)，两者都用发布方的 `SHASUMS256.txt` 校验。
-- 门禁：构建期版本断言 + 推送前在 seccomp 夹具下真跑一次 `pwrite()` + CI 静态扫描，详见 [gate/README.md](gate/README.md)。
+- 门禁：构建期版本断言 + 推送前在 seccomp 夹具下真跑一次 `pwrite()` + CI 静态扫描 + **EOL 到期兜底**（2027-11-01 UTC 起 CI 直接失败），详见 [gate/README.md](gate/README.md)。
 
 ## 镜像标签
 

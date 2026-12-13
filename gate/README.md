@@ -20,13 +20,14 @@ Alpine >= 3.24 (musl >= 1.2.6)
 
 **本仓库的结论：Alpine 基底固定在 3.23（musl 1.2.5），且必须有门禁防止回退。**
 
-## 三道门禁
+## 四道门禁
 
 | 门禁 | 位置 | 作用 |
 |---|---|---|
 | 构建期断言 | 每个 `docker/*/Dockerfile` | Alpine >= 3.24 或 musl >= 1.2.6 时构建直接失败 |
 | 发布前功能探测 | `src/index.ts` → `musl-pwrite-gate.sh` | 先在本机构建每个镜像的 amd64 版本；有 node 的镜像在 seccomp 夹具下真跑一次 `pwrite()`，其余只校验版本，通过后才推多架构 |
-| CI 静态扫描 | `.github/workflows/test.yml` → `check-alpine-base.sh` | 扫描 Dockerfile（含 `ARG` 默认值解析），出现 `alpine:3.24+` 就失败 |
+| CI 静态扫描 | `pnpm run gate` → `check-alpine-base.sh` | Test 与 Docker 工作流都会执行；扫描 Dockerfile（含 `ARG` 默认值解析），出现 `alpine:3.24+` 就失败 |
+| EOL 兜底 | `gate/check-alpine-eol.sh` | 距 EOL ≤ 180 天时告警；**2027-11-01（UTC）起直接失败**（Test 与 Docker 工作流都会跑 `pnpm run gate`），避免在 Alpine 停止安全更新后继续发布 |
 
 ### 为什么用功能探测而不是只看版本
 
@@ -100,8 +101,17 @@ Docker 主版本只在很窄的范围里参与：
 
 ## 为什么钉 Alpine 3.23
 
-- `alpine:3.23` 是 musl 1.2.5 的最后一条版本线，支持到 **2027-11**。
+- `alpine:3.23` 是 musl 1.2.5 的最后一条版本线，EOL **2027-11-01**（[官方 releases 页](https://alpinelinux.org/releases/)，[endoflife.date](https://endoflife.date/alpine-linux) 同）。
 - 体积无代价：`alpine:3.23` 与 `3.24` 同为 13MB，node 二进制完全相同。
+
+### EOL 兜底
+
+`gate/check-alpine-eol.sh` 把上面的日期写进 CI，而不是只留在注释里。**脚本内的版本→EOL 映射是唯一事实源**（`ALPINE_EOL_DATE` 只是显式覆盖），本文与 Dockerfile 注释只做说明：
+
+- 距 EOL ≤ 180 天：输出 `WARN`，提示开始评估替代方案；
+- 到达 `2027-11-01`（UTC）当天起：退出码 1，`pnpm run gate`（Test 与 Docker 工作流）与发布任务都会失败，强制先更新「3.23 之后怎么办」的替代方案再改基底；
+- 切换 `ALPINE_VERSION` 时必须在脚本的 `case` 里登记新版本线；未登记的版本直接报错，不会沿用旧日期；
+- 日期/阈值可用 `ALPINE_EOL_DATE`、`ALPINE_EOL_WARN_DAYS` 覆盖，`EOL_CHECK_TODAY` 仅用于自测；边界用例由 `pnpm run test:gate` 在 Test 工作流里自动跑。
 
 ## 3.23 之后怎么办
 
@@ -120,6 +130,7 @@ Docker 主版本只在很窄的范围里参与：
 ```
 gate/
 ├── check-alpine-base.sh        # CI 静态扫描（解析 Dockerfile 内 ARG 默认值）
+├── check-alpine-eol.sh         # EOL 兜底：距离告警、过期直接失败
 ├── musl-pwrite-gate.sh         # 发布前功能探测 + 版本校验
 ├── pwrite-probe.cjs            # 真实 pwrite() 探测脚本（零依赖）
 └── seccomp/

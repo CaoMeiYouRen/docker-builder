@@ -1,7 +1,7 @@
 ARG NODE_VERSION=24.22.1
 # Alpine 固定 3.23（musl 1.2.5）：3.24+ 的 musl 把 pwrite() 改走 pwritev2，在 seccomp 未放行
 # pwritev2 的宿主上会被拦成 EPERM（典型是 libseccomp < 2.3.2 的老宿主）。
-# EOL 2027-11，后续方案见 gate/README.md。
+# EOL 2027-11-01（UTC，到期后 CI 阻断发布），后续方案见 gate/README.md。
 ARG ALPINE_VERSION=3.23
 
 # 上游 nodejs/docker-node 自 2026-12 起不再提供 node:*-alpine3.23，node 由发布方的 musl

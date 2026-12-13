@@ -176,6 +176,16 @@ async function writeGithubEnv(values: Record<string, string | number | boolean>)
     await fs.appendFile(githubEnv, `${content}\n`)
 }
 
+/**
+ * Alpine 3.23 的 EOL 日期见 gate/check-alpine-eol.sh 的版本→EOL 映射；到期后必须重新
+ * 评估基底方案（见 gate/README.md），不能在 Alpine 停止安全更新后继续静默发布。
+ */
+const { exitCode: eolCheckExitCode } = await $({ stdio: 'inherit' })`bash ${path.join(__dirname, '../gate/check-alpine-eol.sh')}`.nothrow()
+
+if (eolCheckExitCode !== 0) {
+    exit(1)
+}
+
 const nodeRelease = await getLatestLtsNodeRelease()
 
 const NODE_VERSION = nodeRelease.version.replace(/^v/, '')
