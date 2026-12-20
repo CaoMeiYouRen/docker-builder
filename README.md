@@ -19,32 +19,32 @@
 ## 当前构建版本
 
 <!-- DOCKER_START -->
-<!-- DOCKER_META node=26.15.0 alpine=3.23.8 bunalpine=3.23.8 base=sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 bun=1.4.5 tags=2 -->
+<!-- DOCKER_META node=26.15.1 alpine=3.23.8 bunalpine=3.23.8 base=sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 bun=1.5.0 tags=2 -->
 ```
 caomeiyouren/alpine-bun:latest
-caomeiyouren/alpine-bun:1.4.5-alpine3.23
-caomeiyouren/alpine-bun:alpine3.23.8-bun1.4.5
-caomeiyouren/alpine-bun:alpine3.23-bun1.4
+caomeiyouren/alpine-bun:1.5.0-alpine3.23
+caomeiyouren/alpine-bun:alpine3.23.8-bun1.5.0
+caomeiyouren/alpine-bun:alpine3.23-bun1.5
 caomeiyouren/alpine-bun:alpine3-bun1
-caomeiyouren/alpine-bun:2026-12-14
+caomeiyouren/alpine-bun:2026-12-21
 caomeiyouren/alpine-nodejs:latest
-caomeiyouren/alpine-nodejs:26.15.0-alpine3.23
-caomeiyouren/alpine-nodejs:alpine3.23.8-node26.15.0
+caomeiyouren/alpine-nodejs:26.15.1-alpine3.23
+caomeiyouren/alpine-nodejs:alpine3.23.8-node26.15.1
 caomeiyouren/alpine-nodejs:alpine3.23-node26.15
 caomeiyouren/alpine-nodejs:alpine3-node26
-caomeiyouren/alpine-nodejs:2026-12-14
+caomeiyouren/alpine-nodejs:2026-12-21
 caomeiyouren/alpine-nodejs-minimize:latest
-caomeiyouren/alpine-nodejs-minimize:26.15.0-alpine3.23
-caomeiyouren/alpine-nodejs-minimize:alpine3.23.8-node26.15.0
+caomeiyouren/alpine-nodejs-minimize:26.15.1-alpine3.23
+caomeiyouren/alpine-nodejs-minimize:alpine3.23.8-node26.15.1
 caomeiyouren/alpine-nodejs-minimize:alpine3.23-node26.15
 caomeiyouren/alpine-nodejs-minimize:alpine3-node26
-caomeiyouren/alpine-nodejs-minimize:2026-12-14
+caomeiyouren/alpine-nodejs-minimize:2026-12-21
 caomeiyouren/alpine-nodejs-mongodb-tools:latest
-caomeiyouren/alpine-nodejs-mongodb-tools:26.15.0-alpine3.23
-caomeiyouren/alpine-nodejs-mongodb-tools:alpine3.23.8-node26.15.0
+caomeiyouren/alpine-nodejs-mongodb-tools:26.15.1-alpine3.23
+caomeiyouren/alpine-nodejs-mongodb-tools:alpine3.23.8-node26.15.1
 caomeiyouren/alpine-nodejs-mongodb-tools:alpine3.23-node26.15
 caomeiyouren/alpine-nodejs-mongodb-tools:alpine3-node26
-caomeiyouren/alpine-nodejs-mongodb-tools:2026-12-14
+caomeiyouren/alpine-nodejs-mongodb-tools:2026-12-21
 ```
 <!-- DOCKER_END -->
 
